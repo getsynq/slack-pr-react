@@ -1,0 +1,200 @@
+name: slack-pr-react
+description: Sync Slack emoji reactions on PR messages based on GitHub review state
+
+inputs:
+  slack-api-token:
+    description: Slack bot OAuth token
+    required: true
+  slack-channel-id:
+    description: Slack channel ID to search for PR messages
+    required: true
+  slack-app-id:
+    description: Slack app ID for filtering reactions
+    required: true
+  approvals-required:
+    description: Number of approvals needed for approved emoji
+    required: false
+    default: "1"
+  emoji-approved:
+    description: Emoji name for approved PRs
+    required: false
+    default: approved
+  emoji-needs-change:
+    description: Emoji name for changes requested
+    required: false
+    default: changes_requested
+  emoji-commented:
+    description: Emoji name for commented PRs
+    required: false
+    default: comment
+  emoji-merged:
+    description: Emoji name for merged PRs
+    required: false
+    default: merged
+  emoji-closed:
+    description: Emoji name for closed (not merged) PRs
+    required: false
+    default: closed
+
+runs:
+  using: composite
+  steps:
+    - name: Find Slack message for this PR
+      id: find-message
+      shell: bash
+      env:
+        SLACK_API_TOKEN: ${{ inputs.slack-api-token }}
+        SLACK_CHANNEL_ID: ${{ inputs.slack-channel-id }}
+        PR_URL: ${{ github.event.pull_request.html_url }}
+      run: |
+        # Search channel history for a message containing the PR URL
+        RESPONSE=$(curl -s \
+          -H "Authorization: Bearer ${SLACK_API_TOKEN}" \
+          "https://slack.com/api/conversations.history?channel=${SLACK_CHANNEL_ID}&limit=200")
+
+        # Find the timestamp of the message containing our PR URL
+        MESSAGE_TS=$(echo "$RESPONSE" | jq -r --arg url "$PR_URL" '
+          .messages[]
+          | select(.text | contains($url))
+          | .ts' | head -1)
+
+        if [ -z "$MESSAGE_TS" ] || [ "$MESSAGE_TS" = "null" ]; then
+          echo "No Slack message found for PR: $PR_URL"
+          echo "found=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        echo "Found message with ts: $MESSAGE_TS"
+        echo "found=true" >> "$GITHUB_OUTPUT"
+        echo "ts=$MESSAGE_TS" >> "$GITHUB_OUTPUT"
+
+    - name: Get current review state
+      if: steps.find-message.outputs.found == 'true'
+      id: review-state
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        IS_MERGED: ${{ github.event.pull_request.merged }}
+        IS_CLOSED: ${{ github.event.action == 'closed' }}
+      run: |
+        # Fetch all reviews, keep only the latest per user
+        REVIEWS=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/reviews" --jq '
+          [.[] | {user: .user.login, state: .state}]
+          | group_by(.user)
+          | map(last)
+        ')
+
+        APPROVALS=$(echo "$REVIEWS" | jq '[.[] | select(.state == "APPROVED")] | length')
+        CHANGES_REQUESTED=$(echo "$REVIEWS" | jq '[.[] | select(.state == "CHANGES_REQUESTED")] | length')
+        COMMENTED=$(echo "$REVIEWS" | jq '[.[] | select(.state == "COMMENTED")] | length')
+
+        echo "approvals=$APPROVALS" >> "$GITHUB_OUTPUT"
+        echo "changes_requested=$CHANGES_REQUESTED" >> "$GITHUB_OUTPUT"
+        echo "commented=$COMMENTED" >> "$GITHUB_OUTPUT"
+        echo "is_merged=$IS_MERGED" >> "$GITHUB_OUTPUT"
+        echo "is_closed=$IS_CLOSED" >> "$GITHUB_OUTPUT"
+
+    - name: Compute desired emojis
+      if: steps.find-message.outputs.found == 'true'
+      id: emojis
+      shell: bash
+      env:
+        APPROVALS: ${{ steps.review-state.outputs.approvals }}
+        CHANGES_REQUESTED: ${{ steps.review-state.outputs.changes_requested }}
+        COMMENTED: ${{ steps.review-state.outputs.commented }}
+        IS_MERGED: ${{ steps.review-state.outputs.is_merged }}
+        IS_CLOSED: ${{ steps.review-state.outputs.is_closed }}
+        APPROVALS_REQUIRED: ${{ inputs.approvals-required }}
+        EMOJI_APPROVED: ${{ inputs.emoji-approved }}
+        EMOJI_NEEDS_CHANGE: ${{ inputs.emoji-needs-change }}
+        EMOJI_COMMENTED: ${{ inputs.emoji-commented }}
+        EMOJI_MERGED: ${{ inputs.emoji-merged }}
+        EMOJI_CLOSED: ${{ inputs.emoji-closed }}
+      run: |
+        DESIRED=""
+
+        # Approved (meets required threshold)
+        if [ "$APPROVALS" -ge "$APPROVALS_REQUIRED" ]; then
+          DESIRED="${DESIRED} ${EMOJI_APPROVED}"
+        fi
+
+        # Changes requested
+        if [ "$CHANGES_REQUESTED" -gt 0 ]; then
+          DESIRED="${DESIRED} ${EMOJI_NEEDS_CHANGE}"
+        fi
+
+        # Commented
+        if [ "$COMMENTED" -gt 0 ]; then
+          DESIRED="${DESIRED} ${EMOJI_COMMENTED}"
+        fi
+
+        # Merged
+        if [ "$IS_MERGED" = "true" ]; then
+          DESIRED="${DESIRED} ${EMOJI_MERGED}"
+        fi
+
+        # Closed without merge
+        if [ "$IS_CLOSED" = "true" ] && [ "$IS_MERGED" != "true" ]; then
+          DESIRED="${DESIRED} ${EMOJI_CLOSED}"
+        fi
+
+        echo "desired=$(echo $DESIRED | xargs)" >> "$GITHUB_OUTPUT"
+
+    - name: Get current bot reactions
+      if: steps.find-message.outputs.found == 'true'
+      id: current-reactions
+      shell: bash
+      env:
+        SLACK_API_TOKEN: ${{ inputs.slack-api-token }}
+        SLACK_CHANNEL_ID: ${{ inputs.slack-channel-id }}
+        SLACK_APP_ID: ${{ inputs.slack-app-id }}
+        MESSAGE_TS: ${{ steps.find-message.outputs.ts }}
+      run: |
+        RESPONSE=$(curl -s \
+          -H "Authorization: Bearer ${SLACK_API_TOKEN}" \
+          "https://slack.com/api/reactions.get?channel=${SLACK_CHANNEL_ID}&timestamp=${MESSAGE_TS}")
+
+        # Extract emojis that our bot has reacted with
+        CURRENT=$(echo "$RESPONSE" | jq -r --arg bot "$SLACK_APP_ID" '
+          .message.reactions // []
+          | .[]
+          | select(.users | index($bot))
+          | .name' | tr '\n' ' ')
+
+        echo "current=$(echo $CURRENT | xargs)" >> "$GITHUB_OUTPUT"
+
+    - name: Sync reactions
+      if: steps.find-message.outputs.found == 'true'
+      shell: bash
+      env:
+        SLACK_API_TOKEN: ${{ inputs.slack-api-token }}
+        SLACK_CHANNEL_ID: ${{ inputs.slack-channel-id }}
+        MESSAGE_TS: ${{ steps.find-message.outputs.ts }}
+        DESIRED: ${{ steps.emojis.outputs.desired }}
+        CURRENT: ${{ steps.current-reactions.outputs.current }}
+      run: |
+        # Add missing reactions
+        for emoji in $DESIRED; do
+          if ! echo " $CURRENT " | grep -q " $emoji "; then
+            echo "Adding reaction: $emoji"
+            curl -s -X POST \
+              -H "Authorization: Bearer ${SLACK_API_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d "{\"channel\":\"${SLACK_CHANNEL_ID}\",\"timestamp\":\"${MESSAGE_TS}\",\"name\":\"${emoji}\"}" \
+              "https://slack.com/api/reactions.add" > /dev/null
+          fi
+        done
+
+        # Remove stale reactions
+        for emoji in $CURRENT; do
+          if ! echo " $DESIRED " | grep -q " $emoji "; then
+            echo "Removing reaction: $emoji"
+            curl -s -X POST \
+              -H "Authorization: Bearer ${SLACK_API_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d "{\"channel\":\"${SLACK_CHANNEL_ID}\",\"timestamp\":\"${MESSAGE_TS}\",\"name\":\"${emoji}\"}" \
+              "https://slack.com/api/reactions.remove" > /dev/null
+          fi
+        done
