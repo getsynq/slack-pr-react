@@ -23,7 +23,6 @@ jobs:
         with:
           slack-api-token: ${{ secrets.SLACK_BOT_TOKEN }}
           slack-channel-id: ${{ vars.SLACK_CHANNEL_ID }}
-          slack-app-id: ${{ vars.SLACK_APP_ID }}
 ```
 
 ## Inputs
@@ -32,7 +31,6 @@ jobs:
 |-------|----------|---------|-------------|
 | `slack-api-token` | Yes | — | Slack bot OAuth token |
 | `slack-channel-id` | Yes | — | Slack channel to search |
-| `slack-app-id` | Yes | — | Slack app ID for filtering reactions |
 | `approvals-required` | No | `1` | Approvals needed for approved emoji |
 | `emoji-approved` | No | `approved` | Emoji for approved PRs |
 | `emoji-needs-change` | No | `changes_requested` | Emoji for changes requested |

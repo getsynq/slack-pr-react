@@ -8,9 +8,6 @@ inputs:
   slack-channel-id:
     description: Slack channel ID to search for PR messages
     required: true
-  slack-app-id:
-    description: Slack app ID for filtering reactions
-    required: true
   approvals-required:
     description: Number of approvals needed for approved emoji
     required: false
@@ -39,6 +36,25 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Resolve bot user ID
+      id: auth
+      shell: bash
+      env:
+        SLACK_API_TOKEN: ${{ inputs.slack-api-token }}
+      run: |
+        set -euo pipefail
+        RESPONSE=$(curl -sS \
+          -H "Authorization: Bearer ${SLACK_API_TOKEN}" \
+          https://slack.com/api/auth.test)
+
+        if [ "$(jq -r .ok <<<"$RESPONSE")" != "true" ]; then
+          echo "::error::auth.test failed: $(jq -r .error <<<"$RESPONSE")"
+          exit 1
+        fi
+
+        BOT_USER_ID=$(jq -r .user_id <<<"$RESPONSE")
+        echo "bot_user_id=${BOT_USER_ID}" >> "$GITHUB_OUTPUT"
+
     - name: Find Slack message for this PR
       id: find-message
       shell: bash
@@ -149,15 +165,20 @@ runs:
       env:
         SLACK_API_TOKEN: ${{ inputs.slack-api-token }}
         SLACK_CHANNEL_ID: ${{ inputs.slack-channel-id }}
-        SLACK_APP_ID: ${{ inputs.slack-app-id }}
+        BOT_USER_ID: ${{ steps.auth.outputs.bot_user_id }}
         MESSAGE_TS: ${{ steps.find-message.outputs.ts }}
       run: |
-        RESPONSE=$(curl -s \
+        set -euo pipefail
+        RESPONSE=$(curl -sS \
           -H "Authorization: Bearer ${SLACK_API_TOKEN}" \
           "https://slack.com/api/reactions.get?channel=${SLACK_CHANNEL_ID}&timestamp=${MESSAGE_TS}")
 
-        # Extract emojis that our bot has reacted with
-        CURRENT=$(echo "$RESPONSE" | jq -r --arg bot "$SLACK_APP_ID" '
+        if [ "$(jq -r .ok <<<"$RESPONSE")" != "true" ]; then
+          echo "::error::reactions.get failed: $(jq -r .error <<<"$RESPONSE")"
+          exit 1
+        fi
+
+        CURRENT=$(echo "$RESPONSE" | jq -r --arg bot "$BOT_USER_ID" '
           .message.reactions // []
           | .[]
           | select(.users | index($bot))
