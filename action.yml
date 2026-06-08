@@ -35,6 +35,13 @@ inputs:
     description: Emoji name for closed (not merged) PRs
     required: false
     default: closed
+  emoji-prefix:
+    description: >
+      Prefix prepended to every emoji name (e.g. to disambiguate across Slack
+      workspaces). If unset, falls back to the org/repo variable
+      SLACK_PR_REACT_PREFIX, so it can be configured once org-wide.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -112,32 +119,35 @@ runs:
         EMOJI_COMMENTED: ${{ inputs.emoji-commented }}
         EMOJI_MERGED: ${{ inputs.emoji-merged }}
         EMOJI_CLOSED: ${{ inputs.emoji-closed }}
+        # Input wins; otherwise fall back to the org/repo variable so the
+        # prefix can be set once org-wide without wiring every workflow.
+        EMOJI_PREFIX: ${{ inputs.emoji-prefix != '' && inputs.emoji-prefix || vars.SLACK_PR_REACT_PREFIX }}
       run: |
         DESIRED=""
 
         # Approved (meets required threshold)
         if [ "$APPROVALS" -ge "$APPROVALS_REQUIRED" ]; then
-          DESIRED="${DESIRED} ${EMOJI_APPROVED}"
+          DESIRED="${DESIRED} ${EMOJI_PREFIX}${EMOJI_APPROVED}"
         fi
 
         # Changes requested
         if [ "$CHANGES_REQUESTED" -gt 0 ]; then
-          DESIRED="${DESIRED} ${EMOJI_NEEDS_CHANGE}"
+          DESIRED="${DESIRED} ${EMOJI_PREFIX}${EMOJI_NEEDS_CHANGE}"
         fi
 
         # Commented
         if [ "$COMMENTED" -gt 0 ]; then
-          DESIRED="${DESIRED} ${EMOJI_COMMENTED}"
+          DESIRED="${DESIRED} ${EMOJI_PREFIX}${EMOJI_COMMENTED}"
         fi
 
         # Merged
         if [ "$IS_MERGED" = "true" ]; then
-          DESIRED="${DESIRED} ${EMOJI_MERGED}"
+          DESIRED="${DESIRED} ${EMOJI_PREFIX}${EMOJI_MERGED}"
         fi
 
         # Closed without merge
         if [ "$IS_CLOSED" = "true" ] && [ "$IS_MERGED" != "true" ]; then
-          DESIRED="${DESIRED} ${EMOJI_CLOSED}"
+          DESIRED="${DESIRED} ${EMOJI_PREFIX}${EMOJI_CLOSED}"
         fi
 
         echo "desired=$(echo $DESIRED | xargs)" >> "$GITHUB_OUTPUT"
