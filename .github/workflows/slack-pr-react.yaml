@@ -15,4 +15,5 @@ jobs:
           slack-api-token: ${{ secrets.SLACK_BOT_TOKEN }}
           slack-channel-id: ${{ vars.SLACK_CHANNEL_ID }}
           slack-app-id: ${{ vars.SLACK_APP_ID }}
-          emoji-prefix: ${{ vars.SLACK_PR_REACT_PREFIX }}
+          # emoji-prefix defaults to "pr_"; uncomment to override per-repo.
+          # emoji-prefix: my_prefix_

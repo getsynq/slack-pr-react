@@ -38,11 +38,11 @@ inputs:
   emoji-prefix:
     description: >
       Prefix prepended to every emoji name (e.g. to disambiguate across Slack
-      workspaces). Pass vars.SLACK_PR_REACT_PREFIX from the caller workflow to
-      configure it from an org/repo variable (the vars context is not available
-      inside this composite action, so it must be wired in by the workflow).
+      workspaces). Defaults to "pr_". Override per-repo by passing this input,
+      e.g. emoji-prefix: ${{ vars.SLACK_PR_REACT_PREFIX }} — but note an unset
+      variable resolves to an empty string and disables the prefix entirely.
     required: false
-    default: ""
+    default: "pr_"
 
 runs:
   using: composite
