@@ -38,9 +38,10 @@ inputs:
   emoji-prefix:
     description: >
       Prefix prepended to every emoji name (e.g. to disambiguate across Slack
-      workspaces). Defaults to "pr_". Override per-repo by passing this input,
-      e.g. emoji-prefix: ${{ vars.SLACK_PR_REACT_PREFIX }} — but note an unset
-      variable resolves to an empty string and disables the prefix entirely.
+      workspaces). Defaults to "pr_". Override per-repo by passing this input
+      from the caller workflow (e.g. from a vars.SLACK_PR_REACT_PREFIX variable)
+      -- but note an unset variable resolves to an empty string and disables
+      the prefix entirely.
     required: false
     default: "pr_"
 
